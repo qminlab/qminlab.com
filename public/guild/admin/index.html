@@ -67,6 +67,8 @@
   .roster b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .newpic { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; }
   .newpic canvas { max-width: 100%; max-height: 220px; cursor: crosshair; }
+  .words { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .words canvas { display: block; width: 100%; height: auto; }
 </style>
 </head>
 <body>
@@ -180,13 +182,14 @@
         <button type="button" class="btn ghost small" id="e-pick">정보 창 캡처 올리기</button>
         <p class="hint" id="e-card-hint"></p>
         <div class="newpic lit" id="e-newpic" hidden><canvas id="e-canvas"></canvas></div>
+        <div class="words" id="e-words" hidden><canvas id="e-words-canvas" aria-label="캡처에서 글자를 읽은 부분"></canvas></div>
         <p class="hint" id="e-note" aria-live="polite"></p>
       </div>
       <label class="lbl" for="e-nick">닉네임</label>
       <input class="field" id="e-nick" maxlength="24" required>
       <div class="grid3">
         <div><label class="lbl" for="e-cls">직업</label>
-          <select class="field" id="e-cls"><option value="">미상</option><option>투사</option><option>주술사</option><option>기사</option><option>현자</option></select></div>
+          <select class="field" id="e-cls"><option value="">미상</option><option>투사</option><option>주술사</option><option>기사</option><option>현자</option><option>비술사</option><option>마도사</option></select></div>
         <div><label class="lbl" for="e-level">레벨</label><input class="field" id="e-level" inputmode="numeric"></div>
         <div><label class="lbl" for="e-power">전투력</label><input class="field" id="e-power" placeholder="631K"></div>
       </div>
@@ -552,7 +555,7 @@
         var lv = el('input', 'field'); lv.inputMode = 'numeric'; lv.placeholder = '레벨'; lv.value = q.read.level != null ? q.read.level : ''; lv.setAttribute('aria-label', '레벨');
         var pw = el('input', 'field'); pw.placeholder = '전투력 (631K)'; pw.value = q.read.power != null ? power(q.read.power) : ''; pw.setAttribute('aria-label', '전투력');
         var cs = el('select', 'field'); cs.setAttribute('aria-label', '직업');
-        ['', '투사', '주술사', '기사', '현자'].forEach(function (c) { var o = el('option', '', c || '직업 그대로'); o.value = c; cs.appendChild(o); });
+        ['', '투사', '주술사', '기사', '현자', '비술사', '마도사'].forEach(function (c) { var o = el('option', '', c || '직업 그대로'); o.value = c; cs.appendChild(o); });
         cs.value = q.read.cls || '';
         g.appendChild(lv); g.appendChild(pw); g.appendChild(cs); card.appendChild(g);
         var acts = el('div', 'acts-row'), no = el('button', 'btn danger small', '거절'), yes = el('button', 'btn small', '승인');
@@ -613,7 +616,7 @@
     $('e-card-hint').textContent = m
       ? '정보 창 캡처나 캐릭터 탭 캡처를 올리면 캐릭터를 오려 새 그림으로 쓰고, 레벨·전투력·직업을 읽어 채워요.'
       : '게임에서 그 길드원을 눌러 나오는 정보 창을 캡처해 올리면, 캐릭터 그림을 오려 내고 닉네임·직업·레벨·전투력·UID를 읽어 아래 칸을 채워요. 캡처가 없으면 직접 적어도 돼요.';
-    $('e-newpic').hidden = true; $('e-file').value = ''; $('e-msg').textContent = ''; $('e-note').textContent = '';
+    $('e-newpic').hidden = true; $('e-words').hidden = true; $('e-file').value = ''; $('e-msg').textContent = ''; $('e-note').textContent = '';
     $('edit').hidden = false; $('edit-form').scrollTop = 0; if (m) $('e-nick').focus(); else $('e-pick').focus();
   }
   $('add').addEventListener('click', function () { openEdit(null); });
@@ -644,7 +647,9 @@
   function readCapture(img, layout) {
     var run = ++readRun, was = editing;
     $('e-note').textContent = '캡처의 글자를 읽는 중…';
-    GuildCutout.toBlob(wordsCrop(img, layout), 'image/jpeg', 0.9).then(function (blob) {
+    var words = wordsCrop(img, layout), shown = $('e-words-canvas');
+    shown.width = words.width; shown.height = words.height; shown.getContext('2d').drawImage(words, 0, 0); $('e-words').hidden = false;
+    GuildCutout.toBlob(words, 'image/jpeg', 0.9).then(function (blob) {
       var fd = new FormData(); fd.append('image', blob, 'words.jpg'); fd.append('layout', layout);
       return api('/admin/read', { method: 'POST', form: fd });
     }).then(function (r) {
@@ -660,7 +665,9 @@
       if (v.power != null) $('e-power').value = power(v.power);
       if (!editing && v.gameUid) $('e-uid').value = v.gameUid;
       $('e-form-class-level').value = v.classLevel != null ? v.classLevel : '';
-      $('e-note').textContent = '읽은 값으로 채웠어요. 틀린 글자가 없는지 확인한 뒤 저장해 주세요.';
+      var note = !editing && !v.nickname ? '닉네임은 읽지 못했어요. 위 그림을 보고 직접 적어 주세요. 나머지는 읽은 값으로 채웠어요.' : '읽은 값으로 채웠어요. 위 그림과 견주어 틀린 글자가 없는지 확인한 뒤 저장해 주세요.';
+      if (!v.cls && v.clsText) note += ' 직업 "' + v.clsText + '"은(는) 목록에 없어 비워 두었어요.';
+      $('e-note').textContent = note;
     }).catch(function () { if (run === readRun) $('e-note').textContent = '글자를 읽지 못했어요. 아래 칸에 직접 적어 주세요.'; });
   }
   function drawNew() {

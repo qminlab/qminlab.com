@@ -16,7 +16,7 @@
 // The admin password is chosen by the admin on first visit and stored only as a salted PBKDF2 hash.
 
 const KST_MS = 9 * 60 * 60 * 1000;
-const CLASSES = ['투사', '주술사', '기사', '현자'];
+const CLASSES = ['투사', '주술사', '기사', '현자', '비술사', '마도사'];
 const SESSION_DAYS = 30;
 const COOKIE = 'guild_admin';
 const MAX = { head: 900_000, shot: 900_000, char: 600_000, face: 120_000 };
@@ -279,22 +279,33 @@ const READ_PROMPT = [
   '- nickname: the player name written next to the round portrait at the top left (often Korean, e.g. "라이트유저").',
   '- level: the number after "Lv." under the round portrait.',
   '- power: the combat power next to the crossed tools icon under the nickname, e.g. "631K" or "1.12M". Keep the K or M.',
-  '- class: the Korean class name written under the large emblem in the middle. It is one of 투사, 주술사, 기사, 현자.',
+  '- class: the Korean class name written under the large emblem in the middle, such as 투사, 주술사, 기사, 현자, 비술사, 마도사. Copy it as written. It is never the nickname.',
   'Answer with JSON only: {"nickname": string|null, "level": number|null, "power": string|null, "class": string|null}. Use null for anything you cannot read. Do not guess.',
 ].join('\n');
 
 // The card that opens when another player is tapped. The admin uploads it to add a member without typing.
 const CARD_PROMPT = [
-  'This image is the top part of a player information card from a Korean mobile game.',
+  'This image is part of a player information card from a Korean mobile game. The card has a picture banner at the top and a pale panel below it.',
   'Read these exactly as they are written in the image:',
-  '- nickname: the player name in the middle of the card, right of a small round red icon (often Korean, e.g. "배찌").',
-  '- level: the number after "레벨" at the right edge, on the same line as the nickname.',
-  '- power: the combat power written large under "전투력" at the top left, e.g. "1.12M" or "631K". Keep the K or M.',
-  '- class: the Korean class name under the combat power. It is one of 투사, 주술사, 기사, 현자.',
+  '- power: the large number under "전투력" at the top left of the banner, e.g. "964K" or "1.12M". Keep the K or M.',
+  '- class: the word at the left of the banner between the combat power and the line "클래스 레벨", such as 투사, 주술사, 기사, 현자, 비술사, 마도사. Copy it as written.',
   '- class_level: the number after "클래스 레벨 Lv.".',
-  '- uid: the digits after "UID:".',
+  '- uid: the digits after "UID:" at the bottom right of the banner.',
+  '- nickname: the dark bold text at the top of the pale panel, just under the banner, right of a small round icon (the icon can be any colour) and on the same line as "레벨" at the right edge. It can be a single character (e.g. "증") or longer (e.g. "메로메로"). It is never the class name, and never one of the labels further down: a rank such as "히어로 II", the guild name, a title, or a badge.',
+  '- level: the number right after "레벨" at the right edge of that same line, e.g. 88.',
   'Answer with JSON only: {"nickname": string|null, "level": number|null, "power": string|null, "class": string|null, "class_level": number|null, "uid": string|null}. Use null for anything you cannot read. Do not guess.',
 ].join('\n');
+
+// The class a piece of read text names. One wrong letter is forgiven when only one class is that close:
+// "비솔사" is 비술사, but "미술사" could be 비술사 or 주술사 and is left unread.
+function classOf(text) {
+  const t = norm(text);
+  if (!t) return null;
+  const exact = CLASSES.find((c) => t.includes(c));
+  if (exact) return exact;
+  const near = CLASSES.filter((c) => c.length === t.length && [...c].filter((ch, i) => ch !== t[i]).length === 1);
+  return near.length === 1 ? near[0] : null;
+}
 
 function parseJson(text) {
   if (text && typeof text === 'object') return text;
@@ -329,9 +340,9 @@ async function readShot(env, bytes, prompt = READ_PROMPT) {
       });
       const obj = parseJson(typeof out === 'string' ? out : (out?.response ?? out?.choices?.[0]?.message?.content));
       if (obj) {
-        const cls = CLASSES.find((c) => norm(obj.class).includes(c)) || null;
+        const cls = classOf(obj.class);
         const gameUid = /^\d{6,20}$/.test(String(obj.uid ?? '').trim()) ? String(obj.uid).trim() : null;
-        return { nickname: obj.nickname ? String(obj.nickname).trim() : null, level: levelValue(obj.level), power: powerValue(obj.power), cls, classLevel: levelValue(obj.class_level), gameUid, model, usage: out?.usage ?? null };
+        return { nickname: obj.nickname ? String(obj.nickname).trim() : null, level: levelValue(obj.level), power: powerValue(obj.power), cls, clsText: obj.class ? String(obj.class).trim().slice(0, 12) : null, classLevel: levelValue(obj.class_level), gameUid, model, usage: out?.usage ?? null };
       }
       last = 'unparsed: ' + JSON.stringify(out).slice(0, 300);
     } catch (err) {
@@ -847,7 +858,15 @@ async function admin(ctx, method, path) {
       const bytes = await fileBytes(form, 'image', MAX.head, true);
       const read = await readShot(ctx.env, bytes, form.get('layout') === 'card' ? CARD_PROMPT : READ_PROMPT);
       if (read.error) return json({ error: read.error }, 200);
-      return json({ nickname: read.nickname, level: read.level, power: read.power, cls: read.cls, classLevel: read.classLevel ?? null, gameUid: read.gameUid ?? null }, 200);
+      // A class name read into the nickname is put back where it belongs: the admin types the nickname instead of
+      // saving a member under the name of their class.
+      let { nickname, cls } = read;
+      const named = CLASSES.includes(norm(nickname)) || (!!read.clsText && norm(nickname) === norm(read.clsText));
+      if (nickname && (named || (!read.clsText && classOf(nickname)))) {
+        cls = cls || classOf(nickname);
+        nickname = null;
+      }
+      return json({ nickname, level: read.level, power: read.power, cls, clsText: read.clsText ?? null, classLevel: read.classLevel ?? null, gameUid: read.gameUid ?? null }, 200);
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.code }, err.status);
       return json({ error: 'bad_request' }, 400);
