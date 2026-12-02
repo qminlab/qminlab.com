@@ -67,6 +67,8 @@
   .roster b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .newpic { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; }
   .newpic canvas { max-width: 100%; max-height: 220px; cursor: crosshair; }
+  .words { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .words canvas { display: block; width: 100%; height: auto; }
 </style>
 </head>
 <body>
@@ -158,7 +160,7 @@
         <!-- 길드원 -->
         <section id="tab-roster-body" hidden>
           <div class="roster-top">
-            <input class="field" id="r-find" type="search" placeholder="닉네임 찾기" aria-label="닉네임 찾기" autocomplete="off">
+            <input class="field" id="r-find" type="search" placeholder="닉네임·UID 찾기" aria-label="닉네임이나 UID로 찾기" autocomplete="off">
             <button type="button" class="btn small" id="add">신규 길드원 추가</button>
           </div>
           <h2>현재 길드원 <small id="r-count"></small></h2>
@@ -180,13 +182,14 @@
         <button type="button" class="btn ghost small" id="e-pick">정보 창 캡처 올리기</button>
         <p class="hint" id="e-card-hint"></p>
         <div class="newpic lit" id="e-newpic" hidden><canvas id="e-canvas"></canvas></div>
+        <div class="words" id="e-words" hidden><canvas id="e-words-canvas" aria-label="캡처에서 글자를 읽은 부분"></canvas></div>
         <p class="hint" id="e-note" aria-live="polite"></p>
       </div>
       <label class="lbl" for="e-nick">닉네임</label>
       <input class="field" id="e-nick" maxlength="24" required>
       <div class="grid3">
         <div><label class="lbl" for="e-cls">직업</label>
-          <select class="field" id="e-cls"><option value="">미상</option><option>투사</option><option>주술사</option><option>기사</option><option>현자</option></select></div>
+          <select class="field" id="e-cls"><option value="">미상</option><option>투사</option><option>주술사</option><option>기사</option><option>현자</option><option>비술사</option><option>마도사</option></select></div>
         <div><label class="lbl" for="e-level">레벨</label><input class="field" id="e-level" inputmode="numeric"></div>
         <div><label class="lbl" for="e-power">전투력</label><input class="field" id="e-power" placeholder="631K"></div>
       </div>
@@ -195,7 +198,9 @@
         <input class="field" id="e-uid" inputmode="numeric" maxlength="20" placeholder="정보 창의 UID 숫자">
       </div>
       <input type="hidden" id="e-form-class-level">
+      <p class="hint" id="e-uid-shown"></p>
       <p class="hint" id="e-msg" style="color:var(--bad);min-height:1.3em"></p>
+      <button type="button" class="btn ghost small" id="e-fix" hidden style="margin-bottom:10px"></button>
       <div class="acts">
         <button type="button" class="btn ghost" id="e-cancel">취소</button>
         <button type="submit" class="btn" id="e-save">저장</button>
@@ -412,6 +417,18 @@
       a.appendChild(el('span', '', '고쳐 적거나 비슷한 닉네임을 눌러 주세요.'));
       r.unknown.forEach(function (t) {
         var li = el('li'); li.appendChild(el('span', '', '"' + t + '"'));
+        var left = members.filter(function (m) { return !m.active && norm(m.nickname) === norm(t); })[0];
+        if (left) {
+          li.appendChild(el('span', 'hint', '탈퇴 처리된 길드원이에요'));
+          var back = el('button', 'chip', '복귀시키기'); back.type = 'button';
+          back.addEventListener('click', function () {
+            api('/admin/member', { method: 'POST', json: { uid: left.uid, active: true } }).then(function (res) {
+              if (!res.ok) { toast('처리하지 못했어요. 잠시 뒤에 다시 시도해 주세요.'); return; }
+              toast(left.nickname + ' 님을 복귀시켰어요'); applyNames();
+            });
+          });
+          li.appendChild(back); ul.appendChild(li); return;
+        }
         var g = guesses(t, taken);
         if (!g.length) li.appendChild(el('span', 'hint', '비슷한 닉네임이 없어요'));
         g.forEach(function (m) {
@@ -538,7 +555,7 @@
         var lv = el('input', 'field'); lv.inputMode = 'numeric'; lv.placeholder = '레벨'; lv.value = q.read.level != null ? q.read.level : ''; lv.setAttribute('aria-label', '레벨');
         var pw = el('input', 'field'); pw.placeholder = '전투력 (631K)'; pw.value = q.read.power != null ? power(q.read.power) : ''; pw.setAttribute('aria-label', '전투력');
         var cs = el('select', 'field'); cs.setAttribute('aria-label', '직업');
-        ['', '투사', '주술사', '기사', '현자'].forEach(function (c) { var o = el('option', '', c || '직업 그대로'); o.value = c; cs.appendChild(o); });
+        ['', '투사', '주술사', '기사', '현자', '비술사', '마도사'].forEach(function (c) { var o = el('option', '', c || '직업 그대로'); o.value = c; cs.appendChild(o); });
         cs.value = q.read.cls || '';
         g.appendChild(lv); g.appendChild(pw); g.appendChild(cs); card.appendChild(g);
         var acts = el('div', 'acts-row'), no = el('button', 'btn danger small', '거절'), yes = el('button', 'btn small', '승인');
@@ -564,7 +581,7 @@
     on.textContent = ''; off.textContent = '';
     members.slice().sort(function (a, b) { return a.nickname.localeCompare(b.nickname, 'ko'); }).forEach(function (m) {
       if (m.active) nOn++; else nOff++;
-      if (q && norm(m.nickname).indexOf(q) < 0) return;
+      if (q && norm(m.nickname).indexOf(q) < 0 && String(m.uid).indexOf(q) < 0) return;
       var li = el('li', m.active ? '' : 'off'); li.appendChild(faceEl(m));
       var mid = el('div'); mid.appendChild(el('b', '', m.nickname));
       var c = el('span', 'cls', (m.cls || '직업 미상') + ' · Lv.' + (m.level || '–') + ' · ' + (power(m.power) || '–')); c.dataset.cls = m.cls || ''; mid.appendChild(c);
@@ -594,11 +611,12 @@
     $('edit-title').textContent = m ? m.nickname + ' 수정' : '신규 길드원 추가';
     $('e-nick').value = m ? m.nickname : ''; $('e-cls').value = m ? m.cls || '' : ''; $('e-level').value = m ? m.level || '' : ''; $('e-power').value = m ? power(m.power) : '';
     $('e-uid').value = ''; $('e-uid-row').hidden = !!m; $('e-form-class-level').value = '';
+    $('e-uid-shown').textContent = m && /^\d+$/.test(m.uid) ? '게임 UID ' + m.uid : ''; noClash();
     $('e-pick').textContent = m ? '캡처로 그림·정보 바꾸기' : '정보 창 캡처 올리기';
     $('e-card-hint').textContent = m
       ? '정보 창 캡처나 캐릭터 탭 캡처를 올리면 캐릭터를 오려 새 그림으로 쓰고, 레벨·전투력·직업을 읽어 채워요.'
       : '게임에서 그 길드원을 눌러 나오는 정보 창을 캡처해 올리면, 캐릭터 그림을 오려 내고 닉네임·직업·레벨·전투력·UID를 읽어 아래 칸을 채워요. 캡처가 없으면 직접 적어도 돼요.';
-    $('e-newpic').hidden = true; $('e-file').value = ''; $('e-msg').textContent = ''; $('e-note').textContent = '';
+    $('e-newpic').hidden = true; $('e-words').hidden = true; $('e-file').value = ''; $('e-msg').textContent = ''; $('e-note').textContent = '';
     $('edit').hidden = false; $('edit-form').scrollTop = 0; if (m) $('e-nick').focus(); else $('e-pick').focus();
   }
   $('add').addEventListener('click', function () { openEdit(null); });
@@ -629,7 +647,9 @@
   function readCapture(img, layout) {
     var run = ++readRun, was = editing;
     $('e-note').textContent = '캡처의 글자를 읽는 중…';
-    GuildCutout.toBlob(wordsCrop(img, layout), 'image/jpeg', 0.9).then(function (blob) {
+    var words = wordsCrop(img, layout), shown = $('e-words-canvas');
+    shown.width = words.width; shown.height = words.height; shown.getContext('2d').drawImage(words, 0, 0); $('e-words').hidden = false;
+    GuildCutout.toBlob(words, 'image/jpeg', 0.9).then(function (blob) {
       var fd = new FormData(); fd.append('image', blob, 'words.jpg'); fd.append('layout', layout);
       return api('/admin/read', { method: 'POST', form: fd });
     }).then(function (r) {
@@ -645,7 +665,9 @@
       if (v.power != null) $('e-power').value = power(v.power);
       if (!editing && v.gameUid) $('e-uid').value = v.gameUid;
       $('e-form-class-level').value = v.classLevel != null ? v.classLevel : '';
-      $('e-note').textContent = '읽은 값으로 채웠어요. 틀린 글자가 없는지 확인한 뒤 저장해 주세요.';
+      var note = !editing && !v.nickname ? '닉네임은 읽지 못했어요. 위 그림을 보고 직접 적어 주세요. 나머지는 읽은 값으로 채웠어요.' : '읽은 값으로 채웠어요. 위 그림과 견주어 틀린 글자가 없는지 확인한 뒤 저장해 주세요.';
+      if (!v.cls && v.clsText) note += ' 직업 "' + v.clsText + '"은(는) 목록에 없어 비워 두었어요.';
+      $('e-note').textContent = note;
     }).catch(function () { if (run === readRun) $('e-note').textContent = '글자를 읽지 못했어요. 아래 칸에 직접 적어 주세요.'; });
   }
   function drawNew() {
@@ -658,10 +680,33 @@
     if (!newPic) return; var r = e.currentTarget.getBoundingClientRect();
     newPic.face.x = Math.round((e.clientX - r.left) * newPic.canvas.width / r.width); newPic.face.y = Math.round((e.clientY - r.top) * newPic.canvas.height / r.height); drawNew();
   });
-  $('edit-form').addEventListener('submit', function (e) {
-    e.preventDefault();
+  // An add can run into a record that is already there: a member who left (same nickname), or the same player
+  // under an earlier nickname (same UID). The form says who, and offers to put what was typed onto that record.
+  var clash = null;
+  function noClash() { clash = null; $('e-fix').hidden = true; }
+  function clashText(err, m) {
+    var nick = $('e-nick').value.trim();
+    noClash();
+    if (err === 'uid_taken' && m) {
+      clash = m; $('e-fix').hidden = false; $('e-fix').textContent = '"' + m.nickname + '" 님을 "' + nick + '"(으)로 바꿔 저장';
+      return '이 UID는 "' + m.nickname + '" 님' + (m.active ? '' : '(탈퇴 처리됨)') + '으로 이미 등록돼 있어요. 닉네임을 바꾼 같은 사람이면 아래 버튼으로 고쳐 주세요.';
+    }
+    if (err === 'uid_taken') return '이미 등록된 UID예요.';
+    if (err === 'nickname_taken' && m && !m.active && !editing) {
+      clash = m; $('e-fix').hidden = false; $('e-fix').textContent = m.nickname + ' 님을 복귀시키고 이 내용으로 저장';
+      return m.nickname + ' 님은 탈퇴 처리된 길드원으로 등록돼 있어요. 그래서 참석 입력에 보이지 않아요.';
+    }
+    if (err === 'nickname_taken') return m && !m.active ? '탈퇴 처리된 길드원이 쓰고 있는 닉네임이에요.' : '이미 길드원 명단에 있는 닉네임이에요.';
+    return '저장하지 못했어요.';
+  }
+  $('e-nick').addEventListener('input', noClash); $('e-uid').addEventListener('input', noClash);
+  $('e-fix').addEventListener('click', function () { if (clash) saveMember(clash); });
+  $('edit-form').addEventListener('submit', function (e) { e.preventDefault(); saveMember(null); });
+  function saveMember(onto) {
     var body = { nickname: $('e-nick').value.trim(), cls: $('e-cls').value, level: $('e-level').value, power: $('e-power').value, classLevel: $('e-form-class-level').value };
-    if (editing) body.uid = editing.uid;
+    if (!body.nickname) { $('e-msg').textContent = '닉네임을 적어 주세요.'; return; }
+    if (onto) { body.uid = onto.uid; body.active = true; }
+    else if (editing) body.uid = editing.uid;
     else {
       body.gameUid = $('e-uid').value.trim();
       if (body.gameUid && !/^\d{6,20}$/.test(body.gameUid)) { $('e-msg').textContent = 'UID는 숫자만 적어 주세요. 모르면 비워 두어도 돼요.'; return; }
@@ -670,7 +715,7 @@
     api('/admin/member', { method: 'POST', json: body }).then(function (r) {
       if (!r.ok) {
         $('e-save').disabled = false;
-        $('e-msg').textContent = r.body.error === 'nickname_taken' ? '이미 있는 닉네임이에요. 탈퇴한 길드원이면 목록 아래에서 복귀시켜 주세요.' : r.body.error === 'uid_taken' ? '이미 등록된 UID예요.' : '저장하지 못했어요.';
+        $('e-msg').textContent = clashText(r.body.error, r.body.member);
         return null;
       }
       if (!newPic) return r;
@@ -683,10 +728,10 @@
       $('e-save').disabled = false;
       if (!r) return;
       if (!r.ok) { $('e-msg').textContent = '정보는 저장했지만 그림을 올리지 못했어요.'; reloadRoster(); return; }
-      $('edit').hidden = true; toast(editing ? '저장했어요' : '길드원을 추가했어요');
+      $('edit').hidden = true; toast(editing || onto ? '저장했어요' : '길드원을 추가했어요');
       reloadRoster();
     });
-  });
+  }
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { $('edit').hidden = true; $('confirm').hidden = true; } });
   window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 

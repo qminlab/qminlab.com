@@ -22,6 +22,8 @@
   --c-shaman: #7da0f5;    /* 주술사 */
   --c-knight: #f5a54a;    /* 기사 */
   --c-sage: #55d3a6;      /* 현자 */
+  --c-mystic: #b18cf5;    /* 비술사 */
+  --c-mage: #ee86c6;      /* 마도사 */
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
@@ -165,6 +167,8 @@ label.lbl { display: block; font-weight: 600; font-size: 0.86rem; color: var(--t
 .cls[data-cls="주술사"]::before { background: var(--c-shaman); }
 .cls[data-cls="기사"]::before { background: var(--c-knight); }
 .cls[data-cls="현자"]::before { background: var(--c-sage); }
+.cls[data-cls="비술사"]::before { background: var(--c-mystic); }
+.cls[data-cls="마도사"]::before { background: var(--c-mage); }
 
 /* A lit backdrop for a standing character */
 .lit { background: radial-gradient(ellipse 75% 62% at 50% 0, rgba(150, 160, 240, 0.3), rgba(150, 160, 240, 0) 72%), #121530; }
