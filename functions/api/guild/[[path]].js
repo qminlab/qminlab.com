@@ -856,6 +856,7 @@ async function admin(ctx, method, path) {
 
   if (method === 'POST' && path === '/member') {
     const b = await body();
+    const who = (m) => ({ uid: m.uid, nickname: m.nickname, active: !!m.active });
     const nickname = typeof b.nickname === 'string' ? b.nickname.trim() : '';
     const cls = CLASSES.includes(b.cls) ? b.cls : null;
     const level = b.level === '' || b.level == null ? null : levelValue(b.level);
@@ -865,8 +866,8 @@ async function admin(ctx, method, path) {
       const cur = await db.prepare('SELECT * FROM guild_members WHERE uid = ?').bind(String(b.uid)).first();
       if (!cur) return json({ error: 'not_found' }, 404);
       const name = nickname || cur.nickname;
-      const clash = await db.prepare('SELECT 1 FROM guild_members WHERE nickname = ? AND uid != ?').bind(name, cur.uid).first();
-      if (clash) return json({ error: 'nickname_taken' }, 409);
+      const clash = await db.prepare('SELECT uid, nickname, active FROM guild_members WHERE nickname = ? AND uid != ?').bind(name, cur.uid).first();
+      if (clash) return json({ error: 'nickname_taken', member: who(clash) }, 409);
       const next = { cls: cls ?? cur.cls, level: level ?? cur.level, power: power ?? cur.power, classLevel: classLevel ?? cur.class_level };
       // "Last updated" is about the member's information: leaving or coming back does not move it.
       const changed = name !== cur.nickname || next.cls !== cur.cls || next.level !== cur.level || next.power !== cur.power || next.classLevel !== cur.class_level;
@@ -878,9 +879,12 @@ async function admin(ctx, method, path) {
       return json({ ok: true, uid: cur.uid }, 200);
     }
     if (!nickname || nickname.length > 24) return json({ error: 'bad_nickname' }, 400);
-    if (await db.prepare('SELECT 1 FROM guild_members WHERE nickname = ?').bind(nickname).first()) return json({ error: 'nickname_taken' }, 409);
+    // Say who is in the way: a member who left still holds their nickname, and a player who renamed still holds their UID.
+    const sameName = await db.prepare('SELECT uid, nickname, active FROM guild_members WHERE nickname = ?').bind(nickname).first();
+    if (sameName) return json({ error: 'nickname_taken', member: who(sameName) }, 409);
     const uid = /^\d{6,20}$/.test(String(b.gameUid || '')) ? String(b.gameUid) : 'm' + now;
-    if (await db.prepare('SELECT 1 FROM guild_members WHERE uid = ?').bind(uid).first()) return json({ error: 'uid_taken' }, 409);
+    const sameUid = await db.prepare('SELECT uid, nickname, active FROM guild_members WHERE uid = ?').bind(uid).first();
+    if (sameUid) return json({ error: 'uid_taken', member: who(sameUid) }, 409);
     await db
       .prepare('INSERT INTO guild_members (uid, nickname, cls, class_level, level, power, updated_at, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(uid, nickname, cls, classLevel, level, power, now, now)
