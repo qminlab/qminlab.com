@@ -278,7 +278,7 @@
   function start() {
     $('date').max = kstToday(); $('date').value = kstToday();
     return api('/admin/roster').then(function (r) {
-      members = r.body.members || [];
+      members = r.body.members || []; rosterAt = Date.now();
       buildChecks(); renderRoster();
       return Promise.all([loadDay($('date').value), loadDays(), loadPending()]);
     });
@@ -294,6 +294,22 @@
   });
 
   // ───── 참석 입력 ─────
+  // The roster and a day's record can change somewhere else: this admin on a phone, another tab. A page that
+  // stays open reads them again when it comes back into view, when another tab saves, and before names are applied.
+  var rosterAt = 0;
+  function freshRoster(force) {
+    if (!force && Date.now() - rosterAt < 5000) return Promise.resolve();
+    rosterAt = Date.now();
+    return api('/admin/roster').then(function (r) { if (!r.ok) return; members = r.body.members || []; buildChecks(); renderRoster(); });
+  }
+  function catchUp(force) {
+    if ($('app').hidden) return;
+    if (!force && Date.now() - rosterAt < 5000) return;
+    freshRoster(true);
+    if (!dirty && loadedDate && loadedDate === $('date').value) loadDay(loadedDate);
+  }
+  window.addEventListener('focus', function () { catchUp(false); });
+  window.addEventListener('storage', function (e) { if (e.key === 'guild:changed') catchUp(true); });
   function active() { return members.filter(function (m) { return m.active; }).sort(function (a, b) { return a.nickname.localeCompare(b.nickname, 'ko'); }); }
   function buildChecks() {
     var ul = $('checks'); ul.textContent = '';
@@ -375,9 +391,18 @@
     namesHint(); applyNames();
   }
   function applyNames() {
-    var date = $('date').value, r = readNames($('names').value), box = $('names-result');
+    var date = $('date').value, box = $('names-result');
     box.textContent = '';
     if (!date) return;
+    if (!$('names').value.trim()) { box.appendChild(el('p', 'hint', '참석한 닉네임을 띄어쓰기로 적어 주세요.')); $('names').focus(); return; }
+    // Names are matched against the roster as it is now, and added to the day as it is now, not as this page
+    // last saw them. Marks made by hand and not yet saved are kept as they are.
+    $('apply').disabled = true;
+    Promise.all([freshRoster(true), dirty ? null : loadDay(date)]).catch(function () {}).then(function () { $('apply').disabled = false; applyRead(date); });
+  }
+  function applyRead(date) {
+    var r = readNames($('names').value), box = $('names-result');
+    box.textContent = '';
     if (!r.found.length && !r.unknown.length) { box.appendChild(el('p', 'hint', '참석한 닉네임을 띄어쓰기로 적어 주세요.')); $('names').focus(); return; }
     if (r.unknown.length) {
       // Nothing is saved while a name is unreadable, so nobody is dropped without the admin noticing.
@@ -446,7 +471,7 @@
     if ($('app').hidden) return;
     var idle = !dirty && !$('names').value.trim();
     if (idle && $('date').value !== t && (t !== seenToday || away > 1800000)) { pickDate(t); toast('날짜를 오늘(' + longDate(t) + ')로 옮겼어요'); }
-    seenToday = t; syncDate();
+    seenToday = t; syncDate(); catchUp(false);
   }
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') hiddenAt = Date.now(); else comeBack(); });
   setInterval(function () { if (document.visibilityState === 'visible' && kstToday() !== seenToday) comeBack(); }, 60000);
@@ -533,7 +558,7 @@
   }
 
   // ───── 길드원 관리 ─────
-  function reloadRoster() { return api('/admin/roster').then(function (r) { members = r.body.members || []; buildChecks(); renderRoster(); }); }
+  function reloadRoster() { return freshRoster(true); }
   function renderRoster() {
     var q = norm($('r-find').value.trim()), on = $('roster'), off = $('roster-left'), nOn = 0, nOff = 0;
     on.textContent = ''; off.textContent = '';
